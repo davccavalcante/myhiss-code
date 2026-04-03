@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:cli
+      - run: npm run test:provider-recommendation
+      - run: npm run test:scripts
+      - run: npm run test:provider
+      - run: npm run smoke
+      - run: npm run hardening:strict
+      - run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm run security:secrets:range -- "${{ github.event.pull_request.base.sha }}..${{ github.sha }}"
+          elif [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            npm run security:secrets:staged
+          else
+            npm run security:secrets:range -- "${{ github.event.before }}..${{ github.sha }}"
+          fi
+      - run: npm audit --audit-level=high

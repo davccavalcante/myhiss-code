@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+
+import { access, stat } from 'fs/promises'
+import { spawn } from 'child_process'
+import { dirname, join } from 'path'
+import { fileURLToPath } from 'url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const rootDir = join(__dirname, '..')
+const tsxPath = join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+
+async function fileExists(path) {
+    try {
+        await access(path)
+        return true
+    } catch {
+        return false
+    }
+}
+
+async function resolveCliPath() {
+    const preferredSrcPath = join(rootDir, 'src', 'entrypoints', 'cli.ts')
+    const preferredDistPath = join(rootDir, 'dist', 'entrypoints', 'cli.js')
+    const legacySrcPath = join(rootDir, 'src', 'cli.ts')
+    const legacyDistPath = join(rootDir, 'dist', 'cli.js')
+    const candidatePairs = [
+        { srcPath: preferredSrcPath, distPath: preferredDistPath },
+        { srcPath: legacySrcPath, distPath: legacyDistPath },
+    ]
+
+    for (const candidate of candidatePairs) {
+        const srcExists = await fileExists(candidate.srcPath)
+        if (!srcExists) {
+            if (await fileExists(candidate.distPath)) {
+                return candidate.distPath
+            }
+            continue
+        }
+        const distExists = await fileExists(candidate.distPath)
+        if (!distExists) {
+            return candidate.srcPath
+        }
+        const [srcStats, distStats] = await Promise.all([stat(candidate.srcPath), stat(candidate.distPath)])
+        return srcStats.mtimeMs >= distStats.mtimeMs ? candidate.srcPath : candidate.distPath
+    }
+
+    return preferredSrcPath
+}
+
+async function main() {
+    const cliPath = await resolveCliPath()
+    const shouldUseTsx = cliPath.endsWith('.ts')
+    if (shouldUseTsx && !(await fileExists(tsxPath))) {
+        console.error('Failed to start myhiss: tsx runtime is unavailable for TypeScript entrypoints.')
+        process.exit(1)
+    }
+    const childArgs = shouldUseTsx ? [tsxPath, cliPath, ...process.argv.slice(2)] : [cliPath, ...process.argv.slice(2)]
+    const child = spawn(process.execPath, childArgs, {
+        stdio: 'inherit',
+        cwd: process.cwd(),
+    })
+
+    child.on('error', (err) => {
+        console.error('Failed to start myhiss:', err.message)
+        process.exit(1)
+    })
+
+    child.on('close', (code) => {
+        process.exit(code ?? 1)
+    })
+}
+
+main().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('Failed to resolve Myhiss CLI entrypoint:', message)
+    process.exit(1)
+})

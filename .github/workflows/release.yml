@@ -1,0 +1,28 @@
+name: release-readiness
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run hardening:strict
+      - run: |
+          if [ "$(git rev-list --count HEAD)" -gt 1 ]; then
+            npm run security:secrets:range -- "HEAD~1..HEAD"
+          else
+            npm run security:secrets:staged
+          fi
+      - run: npm pack --dry-run
